@@ -1,14 +1,17 @@
 "use client";
 
+import { useMemo, useState } from "react";
 import { signIn, signOut } from "next-auth/react";
-import { BoutonSecondaire, Card, IconeRefresh, Titre } from "@/components/ui";
+import { BoutonSecondaire, Card, IconeRefresh, Pastille, Titre } from "@/components/ui";
 import {
   type FactureInfo,
   MOIS_NOMS_COURT,
   MOIS_NOMS_LONG,
   STATUTS,
   cleDeclaration,
+  computeCalc,
   formatEur,
+  formatPct,
   libelleMois,
 } from "@/lib/finance";
 
@@ -53,8 +56,76 @@ function CaseDeclaration({ fait, onChange, label }: { fait: boolean; onChange: (
   );
 }
 
+/** Détail de ce qui est dû sur le CA des mois sélectionnés, et du net à se virer */
+function DetailSelection({
+  selection, tauxIR, onVider,
+}: {
+  selection: FactureInfo[];
+  tauxIR: number;
+  onVider: () => void;
+}) {
+  const caTTC = selection.reduce((s, f) => s + (f.montantTTC ?? 0), 0);
+  const c = computeCalc(caTTC, tauxIR);
+  const titre =
+    selection.length === 1
+      ? `Facture ${libelleMois(selection[0].facture).toLowerCase()}`
+      : `${selection.length} mois sélectionnés`;
+  const lignes = [
+    { couleur: "bg-tva", label: "TVA à reverser", sub: "20 % du TTC", montant: c.tva },
+    { couleur: "bg-urssaf", label: "URSSAF", sub: "25,6 % du HT", montant: c.urssaf },
+    { couleur: "bg-cfp", label: "CFP (formation pro)", sub: "0,2 % du HT", montant: c.cfp },
+    { couleur: "bg-ir", label: "Impôt sur le revenu", sub: `${formatPct(tauxIR)} de la base`, montant: c.ir },
+  ];
+  const totalDu = c.tva + c.urssaf + c.cfp + c.ir;
+
+  return (
+    <div aria-live="polite" className="flex flex-col gap-4 rounded-xl border border-line bg-bar p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-xs font-semibold text-muted">{titre}</div>
+          <div className="mt-1 text-[13px] text-faint">
+            CA encaissé {formatEur(c.caTTC)} TTC · {formatEur(c.caHT)} HT
+          </div>
+        </div>
+        <button type="button" onClick={onVider} className="text-xs text-faint hover:text-muted">
+          ✕ Tout décocher
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
+          {lignes.map((l) => (
+            <li key={l.label} className="flex items-center gap-2.5">
+              <Pastille className={l.couleur} />
+              <span className="flex-1 text-muted">
+                {l.label}
+                <span className="block text-[11px] text-faint">{l.sub}</span>
+              </span>
+              <span className="font-semibold">−{formatEur(l.montant)}</span>
+            </li>
+          ))}
+          <li className="flex items-center justify-between border-t border-line pt-2.5 text-xs">
+            <span className="text-faint">Total à garder sur Shine</span>
+            <span className="font-semibold">{formatEur(totalDu)}</span>
+          </li>
+        </ul>
+
+        <div className="flex flex-col justify-center rounded-xl border border-[#1d3a2a] bg-[#0f1a14] px-5 py-4">
+          <div className="text-xs font-semibold text-[#9fe3bf]">Net à te virer</div>
+          <div className="font-display text-[34px] font-bold leading-tight tracking-[-0.03em] text-net">
+            {formatEur(c.net)}
+          </div>
+          <div className="text-[12px] text-faint">
+            {c.caTTC > 0 ? `${formatPct(c.net / c.caTTC)} du CA TTC` : "—"}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function TableFactures({
-  infos, limite, loading, error, email, pdfEnCours, periode, onPeriode, onRafraichir, basculer, onVoirTout,
+  infos, limite, loading, error, email, pdfEnCours, periode, onPeriode, onRafraichir, basculer, onVoirTout, tauxIR,
 }: {
   infos: FactureInfo[];
   limite?: number;
@@ -67,8 +138,22 @@ export default function TableFactures({
   onRafraichir: () => void;
   basculer: (cle: string) => void;
   onVoirTout?: () => void;
+  /** Taux d'IR appliqué au détail des mois sélectionnés */
+  tauxIR: number;
 }) {
   const lignes = limite ? infos.slice(0, limite) : infos;
+  const [selectionIds, setSelectionIds] = useState<Set<string>>(new Set());
+  const selection = useMemo(
+    () => infos.filter((f) => selectionIds.has(f.id) && f.montantTTC !== null),
+    [infos, selectionIds],
+  );
+  const basculerSelection = (id: string) =>
+    setSelectionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   return (
     <Card aria-labelledby="titre-factures" className="flex flex-col gap-3.5 p-6">
@@ -111,6 +196,9 @@ export default function TableFactures({
           <table className="w-full min-w-[760px] border-collapse text-[13px]">
             <thead>
               <tr className="text-left text-[11px] uppercase tracking-[0.04em] text-faint">
+                <th scope="col" className="w-10 border-b border-line px-3 py-2.5 font-semibold">
+                  <span className="sr-only">Voir le détail</span>
+                </th>
                 <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">Facture</th>
                 <th scope="col" className="border-b border-line px-3 py-2.5 text-right font-semibold">Montant TTC</th>
                 <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">Encaissement</th>
@@ -123,9 +211,21 @@ export default function TableFactures({
               {lignes.map((f) => {
                 const st = STATUTS[f.statut];
                 const decl = `${MOIS_NOMS_COURT[f.declaration.mois].toLowerCase()}. ${f.declaration.annee}`;
+                const selectionnee = selectionIds.has(f.id);
+                const libelle = `Facture ${libelleMois(f.facture).toLowerCase()}`;
                 return (
-                  <tr key={f.id} className="hover:bg-white/[0.02]">
-                    <td className="border-b border-[#1b1f28] p-3 font-semibold">Facture {libelleMois(f.facture).toLowerCase()}</td>
+                  <tr key={f.id} className={selectionnee ? "bg-[#0f1a14]" : "hover:bg-white/[0.02]"}>
+                    <td className="border-b border-[#1b1f28] p-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Voir le détail de la ${libelle.toLowerCase()}`}
+                        checked={selectionnee}
+                        disabled={f.montantTTC === null}
+                        onChange={() => basculerSelection(f.id)}
+                        className="h-4 w-4 cursor-pointer accent-[#3dd68c] disabled:cursor-not-allowed disabled:opacity-30"
+                      />
+                    </td>
+                    <td className="border-b border-[#1b1f28] p-3 font-semibold">{libelle}</td>
                     <td className="border-b border-[#1b1f28] p-3 text-right font-semibold">
                       {pdfEnCours === f.id ? <span className="text-faint">lecture…</span> : f.montantTTC !== null ? formatEur(f.montantTTC) : "—"}
                     </td>
@@ -151,6 +251,16 @@ export default function TableFactures({
         <div className="py-6 text-center text-sm text-faint">
           {loading ? "Lecture des factures Shine…" : "Aucune facture Shine trouvée sur cette période"}
         </div>
+      )}
+
+      {lignes.length > 0 && (
+        selection.length > 0 ? (
+          <DetailSelection selection={selection} tauxIR={tauxIR} onVider={() => setSelectionIds(new Set())} />
+        ) : (
+          <div className="text-xs text-faint">
+            Coche un ou plusieurs mois pour voir la TVA, l&apos;URSSAF, la CFP, l&apos;impôt et le net à te virer.
+          </div>
+        )
       )}
 
       {limite && infos.length > limite && onVoirTout && (

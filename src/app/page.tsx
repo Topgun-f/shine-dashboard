@@ -120,6 +120,7 @@ export default function Home() {
                 onRafraichir={g.rafraichir}
                 basculer={basculer}
                 onVoirTout={() => setOnglet("factures")}
+                tauxIR={tauxIR}
               />
             )}
           </>
@@ -137,6 +138,7 @@ export default function Home() {
               onPeriode={setPeriode}
               onRafraichir={g.rafraichir}
               basculer={basculer}
+              tauxIR={tauxIR}
             />
           )
         )}
