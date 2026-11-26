@@ -5,13 +5,17 @@ import { Card, Eyebrow, GrosChiffre, Titre } from "@/components/ui";
 import { formatEur, formatPct } from "@/lib/finance";
 import { PLAFOND_PEA, PS_PEA, PFU, type ParamsInterets, simulerInterets } from "@/lib/interets";
 import { useStoredValue } from "@/lib/useStored";
+import { CarteHistorique, RechercheIndice } from "./RendementHistorique";
 
 interface Reglages extends ParamsInterets {
   etf: string;
+  /** Symbole Yahoo Finance de l'ETF / indice choisi dans la recherche */
+  symbole: string;
 }
 
 const DEFAUT: Reglages = {
   etf: "",
+  symbole: "",
   capitalInitial: 10000,
   dcaMensuel: 500,
   tauxAnnuel: 7,
@@ -123,17 +127,12 @@ export default function InteretsComposes() {
       <div className="flex flex-wrap items-start gap-5">
         {/* ───── Paramètres ───── */}
         <Card as="form" aria-label="Paramètres de l'investissement" onSubmit={(e) => e.preventDefault()} className="box-border flex max-w-full flex-[1_1_300px] flex-col gap-4 p-5 lg:max-w-[360px]">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="etf" className="text-[13px] text-muted">ETF</label>
-            <input
-              id="etf"
-              type="text"
-              value={r.etf}
-              placeholder="ex. MSCI World"
-              onChange={(e) => maj("etf", e.target.value)}
-              className="min-h-10 w-full rounded-[9px] border border-line bg-bar px-3 text-sm font-semibold outline-none transition-colors placeholder:font-normal placeholder:text-faint focus:border-ca"
-            />
-          </div>
+          <RechercheIndice
+            texte={r.etf}
+            symbole={r.symbole}
+            onTexte={(t) => setStocke((prev) => ({ ...DEFAUT, ...prev, etf: t, symbole: "" }))}
+            onChoix={(x) => setStocke((prev) => ({ ...DEFAUT, ...prev, etf: x.nom, symbole: x.symbole }))}
+          />
           <Champ id="capital" label="Capital de départ" value={r.capitalInitial} onChange={(v) => maj("capitalInitial", v)} suffixe="€" step={500} />
           <Champ id="dca" label="Versement mensuel (DCA)" value={r.dcaMensuel} onChange={(v) => maj("dcaMensuel", v)} suffixe="€ / mois" step={50} />
 
@@ -210,6 +209,15 @@ export default function InteretsComposes() {
               </div>
             </dl>
           </Card>
+
+          {r.symbole && (
+            <CarteHistorique
+              symbole={r.symbole}
+              tauxActuel={r.tauxAnnuel}
+              fraisAnnuels={r.fraisAnnuels}
+              onAppliquer={(t) => maj("tauxAnnuel", t)}
+            />
+          )}
 
           <Card aria-labelledby="titre-courbe" className="flex flex-col gap-4 p-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
