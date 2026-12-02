@@ -124,7 +124,7 @@ export default function Comparatif({ caHTDashboard, foyer }: { caHTDashboard: nu
                 onChange={(e) => setStocke((prev) => ({ ...DEFAUT, ...prev, lieAuDashboard: e.target.checked, caHT: Math.round(caHTDashboard) }))}
                 className="h-4 w-4 accent-[#8b93ff]"
               />
-              Lier au CA annuel prévu
+              Lier au CA de l&apos;onglet Impôts
             </label>
           </div>
           <ChampNombre id="cmp-frais" label="Frais professionnels réels / an" value={r.fraisPro} onChange={(v) => maj("fraisPro", v)} suffixe="€" hint="Matériel, logiciels, déplacements…" />

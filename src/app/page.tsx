@@ -49,31 +49,45 @@ export default function Home() {
   const g = useFacturesShine(periode);
   const reglages = useMemo(() => ({ ...REGLAGES_IR_DEFAUT, ...reglagesStockes }), [reglagesStockes]);
 
-  // Simulation IR sur le CA annuel prévu → taux appliqué partout dans le dashboard
-  const calcProjectionBrut = useMemo(() => computeCalc(caProjection), [caProjection]);
-  const sim = useMemo(
-    () => simulerDepuisDashboard(reglages, calcProjectionBrut.caHT, calcProjectionBrut.baseIR),
-    [reglages, calcProjectionBrut],
-  );
-  const tauxSimuleActif = modeTaux === "simule" && sim.tauxEquivalent !== null;
-  const tauxIR = tauxSimuleActif ? (sim.tauxEquivalent as number) : TAUX_IR_FIXE;
-
   const infos = useMemo(
     () => analyserFactures(g.factures, g.montantsPdf, faits, paiements),
     [g.factures, g.montantsPdf, faits, paiements],
   );
+
+  // Chiffre d'affaires de l'année affichée (ne dépend pas du taux d'impôt)
+  const agCA = useMemo(() => agreger(infos, annee, 0), [infos, annee]);
+  // Estimation du CA annuel : encaissé + attendu + mois restants sans facture × moyenne
+  const estimation = useMemo(() => {
+    if (annee !== anneeCourante || agCA.caADate + agCA.caPrevu <= 0) return null;
+    const moisVides = agCA.mensuel.filter((v, i) => i > agCA.maintenant.mois && v === 0 && agCA.prevu[i] === 0).length;
+    return agCA.caADate + agCA.caPrevu + moisVides * agCA.moyenne;
+  }, [agCA, annee, anneeCourante]);
+
+  // Bases possibles (TTC) pour la simulation d'impôt liée au dashboard
+  const basesCA = useMemo(
+    () => ({
+      encaisse: agCA.caADate,
+      estimation: estimation ?? agCA.caADate + agCA.caPrevu,
+      projection: caProjection,
+    }),
+    [agCA.caADate, agCA.caPrevu, estimation, caProjection],
+  );
+  const caSimTTC = basesCA[reglages.baseCA] ?? basesCA.encaisse;
+  const calcSim = useMemo(() => computeCalc(caSimTTC), [caSimTTC]);
+
+  // Simulation IR → taux appliqué partout dans le dashboard
+  const sim = useMemo(
+    () => simulerDepuisDashboard(reglages, calcSim.caHT, calcSim.baseIR),
+    [reglages, calcSim],
+  );
+  const tauxSimuleActif = modeTaux === "simule" && sim.tauxEquivalent !== null;
+  const tauxIR = tauxSimuleActif ? (sim.tauxEquivalent as number) : TAUX_IR_FIXE;
+
   const ag = useMemo(() => agreger(infos, annee, tauxIR), [infos, annee, tauxIR]);
   const calc = useMemo(
     () => computeCalc(vue === "encaisse" ? ag.caADate : caProjection, tauxIR),
     [vue, ag.caADate, caProjection, tauxIR],
   );
-
-  // Estimation du CA annuel : encaissé + attendu + mois restants sans facture × moyenne
-  const estimation = useMemo(() => {
-    if (annee !== anneeCourante || ag.caADate + ag.caPrevu <= 0) return null;
-    const moisVides = ag.mensuel.filter((v, i) => i > ag.maintenant.mois && v === 0 && ag.prevu[i] === 0).length;
-    return ag.caADate + ag.caPrevu + moisVides * ag.moyenne;
-  }, [ag, annee, anneeCourante]);
 
   const annees = useMemo(() => {
     const s = new Set<number>([anneeCourante]);
@@ -173,9 +187,10 @@ export default function Home() {
             r={reglages}
             setR={(fn) => setReglages((prev) => fn({ ...REGLAGES_IR_DEFAUT, ...prev }))}
             sim={sim}
-            caTTC={caProjection}
-            caHT={calcProjectionBrut.caHT}
-            baseDashboard={calcProjectionBrut.baseIR}
+            caTTC={caSimTTC}
+            caHT={calcSim.caHT}
+            baseDashboard={calcSim.baseIR}
+            basesCA={basesCA}
             annee={annee}
             modeTaux={modeTaux}
             onModeTaux={setModeTaux}
@@ -191,7 +206,7 @@ export default function Home() {
 
         {onglet === "interets" && <InteretsComposes />}
 
-        {onglet === "comparatif" && <Comparatif caHTDashboard={calcProjectionBrut.caHT} foyer={reglages} />}
+        {onglet === "comparatif" && <Comparatif caHTDashboard={calcSim.caHT} foyer={reglages} />}
 
         <p className="m-0 text-[11px] text-faint">
           Taux 2026 : URSSAF micro-BNC 25,6 %, CFP 0,2 %, TVA 20 %, barème IR LF 2026 · Non contractuel
