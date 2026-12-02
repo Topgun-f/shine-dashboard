@@ -6,19 +6,34 @@ import { PARAMETRES_IR_2026 } from "./impot";
 export const TVA_RATE = 0.2;
 export const URSSAF_RATE = 0.256;
 export const CFP_RATE = 0.002;
-export const TAUX_IR_FIXE = 0.24;
 export const PLAFOND_MICRO_BNC = PARAMETRES_IR_2026.microBnc.plafond;
 
-export function computeCalc(caTTC: number, tauxIR: number = TAUX_IR_FIXE) {
+/**
+ * Décomposition d'un montant TTC encaissé. `tauxIR` est la part du CA HT qui
+ * part en impôt sur le revenu (impôt du foyer imputable à l'activité ÷ CA HT).
+ */
+export function computeCalc(caTTC: number, tauxIR = 0) {
   const tva = caTTC * (TVA_RATE / (1 + TVA_RATE));
   const caHT = caTTC / (1 + TVA_RATE);
   const urssaf = caHT * URSSAF_RATE;
   const cfp = caHT * CFP_RATE;
-  // Base sur laquelle le dashboard applique son taux d'IR (CA HT après cotisations)
-  const baseIR = caHT - urssaf - cfp;
-  const ir = baseIR * tauxIR;
-  const net = baseIR - ir;
-  return { caTTC, tva, caHT, urssaf, cfp, baseIR, ir, net };
+  const ir = caHT * tauxIR;
+  const net = caHT - urssaf - cfp - ir;
+  return { caTTC, tva, caHT, urssaf, cfp, ir, net };
+}
+
+/**
+ * Plafond micro-BNC de l'année : réduit au prorata du temps d'activité
+ * l'année de création (date de début au format AAAA-MM-JJ).
+ */
+export function plafondMicro(annee: number, dateDebut?: string | null): { plafond: number; prorata: boolean } {
+  if (!dateDebut) return { plafond: PLAFOND_MICRO_BNC, prorata: false };
+  const debut = new Date(`${dateDebut}T12:00:00`);
+  if (isNaN(debut.getTime()) || debut.getFullYear() !== annee) return { plafond: PLAFOND_MICRO_BNC, prorata: false };
+  const fin = new Date(annee, 11, 31, 12);
+  const jours = Math.round((fin.getTime() - debut.getTime()) / 86400000) + 1;
+  const joursAnnee = new Date(annee, 1, 29).getMonth() === 1 ? 366 : 365;
+  return { plafond: Math.round((PLAFOND_MICRO_BNC * jours) / joursAnnee), prorata: true };
 }
 
 export type Calc = ReturnType<typeof computeCalc>;

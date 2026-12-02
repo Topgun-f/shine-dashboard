@@ -42,6 +42,33 @@ export const PARAMETRES_IR_2026: ParametresIR = {
   seuilRecouvrement: 61,
 };
 
+/**
+ * Barème 2027 pour les revenus 2026 : projet de loi de finances pour 2027,
+ * tranches, plafond du quotient familial et décote relevés de 2,1 %.
+ * À confirmer par le vote de la loi de finances.
+ */
+const K_2027 = 1.021;
+export const PARAMETRES_IR_2027: ParametresIR = {
+  ...PARAMETRES_IR_2026,
+  label: "Barème 2027 (revenus 2026, projet de loi de finances +2,1 %)",
+  tranches: [
+    { max: 11844, taux: 0 },
+    { max: 30200, taux: 0.11 },
+    { max: 86353, taux: 0.30 },
+    { max: 185737, taux: 0.41 },
+    { max: Infinity, taux: 0.45 },
+  ],
+  plafondDemiPart: Math.round(1807 * K_2027),
+  plafondParentIsole: Math.round(4262 * K_2027),
+  decote: { seul: Math.round(897 * K_2027), couple: Math.round(1483 * K_2027), taux: 0.4525 },
+  abattementSalaires: { taux: 0.10, min: Math.round(509 * K_2027), max: Math.round(14555 * K_2027) },
+};
+
+/** Barème applicable aux revenus d'une année donnée (le plus récent connu au-delà) */
+export function parametresPourRevenus(anneeRevenus: number): ParametresIR {
+  return anneeRevenus <= 2025 ? PARAMETRES_IR_2026 : PARAMETRES_IR_2027;
+}
+
 export type Situation = "seul" | "couple";
 export type RegimeBnc = "micro" | "reel";
 
