@@ -44,10 +44,18 @@ export default function Indicateurs({
       <Tuile titre={`CA encaissé ${annee}`}>
         <div className="flex items-end justify-between gap-3">
           <div>
-            <GrosChiffre size="md">{formatEur(ag.caADate)}</GrosChiffre>
-            <div className="mt-0.5 text-xs text-net">
-              {ag.encaisseCeMois > 0 ? `+${formatEur(ag.encaisseCeMois)} en ${MOIS_NOMS_LONG[ag.maintenant.mois].toLowerCase()}` : "TTC"}
+            <div className="flex items-baseline gap-2">
+              <GrosChiffre size="md">{formatEur(ag.caADate)}</GrosChiffre>
+              <span className="text-xs text-faint">TTC</span>
             </div>
+            <div className="mt-0.5 text-sm font-semibold text-muted">
+              {formatEur(caHT)} <span className="text-xs font-normal text-faint">HT</span>
+            </div>
+            {ag.encaisseCeMois > 0 && (
+              <div className="mt-0.5 text-xs text-net">
+                +{formatEur(ag.encaisseCeMois)} en {MOIS_NOMS_LONG[ag.maintenant.mois].toLowerCase()}
+              </div>
+            )}
           </div>
           <div aria-hidden="true" className="flex h-10 items-end gap-[3px]">
             {ag.mensuel.map((v, i) => (
