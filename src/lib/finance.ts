@@ -114,14 +114,33 @@ export interface Facture {
   dateEncaissement?: string;
 }
 
-export type StatutFacture = "attente" | "encaissee" | "a-declarer" | "a-verifier" | "declaree";
+export type StatutFacture = "attente" | "retard" | "encaissee" | "a-declarer" | "a-verifier" | "declaree";
+
+/**
+ * Paiements réels saisis à la main, par mois de facture (clé « 2026-10 ») :
+ * une date ISO quand la facture est payée, `false` quand elle ne l'est pas.
+ * Sans saisie, une facture déjà déclarée (URSSAF ou TVA) est considérée payée
+ * à sa date prévue.
+ */
+export type Paiements = Record<string, string | false>;
+
+export function cleFacture(m: Mois): string {
+  return `${m.annee}-${String(m.mois + 1).padStart(2, "0")}`;
+}
 
 export interface FactureInfo {
   id: string;
   sujet: string;
   montantTTC: number | null;
   facture: Mois;
+  /** Mois d'encaissement réel si la facture est payée, sinon mois prévu */
   encaissement: Mois;
+  encaissementPrevu: Mois;
+  /** Date de règlement prévue (le 30 du mois M+2) */
+  reglementPrevu: Date;
+  paye: boolean;
+  datePaiement: Date | null;
+  /** Mois de déclaration URSSAF/TVA (le mois qui suit l'encaissement) */
   declaration: Mois;
   dateEncaissement?: string;
   urssafFaite: boolean;
@@ -134,30 +153,55 @@ export function analyserFactures(
   factures: Facture[],
   montantsPdf: Record<string, number | null>,
   faits: Set<string>,
+  paiements: Paiements = {},
   ref: Date = new Date(),
 ): FactureInfo[] {
   const maintenant = idxMois(moisCourant(ref));
+  const aujourdhui = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate());
   const parMois = new Map<string, FactureInfo>();
   for (const f of factures) {
     if (!f.isShine) continue;
     const mf = extractMoisFacture(f.sujet);
     if (!mf) continue;
-    const encaissement = decaler(mf, DELAI_ENCAISSEMENT);
-    const declaration = decaler(encaissement, 1);
+    const encaissementPrevu = decaler(mf, DELAI_ENCAISSEMENT);
+    const reglementPrevu = dateReglement(encaissementPrevu);
     const urssafFaite = faits.has(cleDeclaration(mf, "urssaf"));
     const tvaFaite = faits.has(cleDeclaration(mf, "tva"));
+
+    const saisie = paiements[cleFacture(mf)];
+    let paye: boolean;
+    let datePaiement: Date | null = null;
+    if (typeof saisie === "string") {
+      paye = true;
+      datePaiement = new Date(`${saisie}T12:00:00`);
+    } else if (saisie === false) {
+      paye = false;
+    } else {
+      // Pas de saisie : une facture déjà déclarée a forcément été payée
+      paye = urssafFaite || tvaFaite;
+      datePaiement = paye ? reglementPrevu : null;
+    }
+    const encaissement = paye && datePaiement ? moisCourant(datePaiement) : encaissementPrevu;
+    const declaration = decaler(encaissement, 1);
+
     const iDecl = idxMois(declaration);
     let statut: StatutFacture;
-    if (urssafFaite && tvaFaite) statut = "declaree";
+    if (!paye) statut = reglementPrevu < aujourdhui ? "retard" : "attente";
+    else if (urssafFaite && tvaFaite) statut = "declaree";
     else if (iDecl === maintenant) statut = "a-declarer";
     else if (iDecl < maintenant) statut = "a-verifier";
-    else statut = idxMois(encaissement) <= maintenant ? "encaissee" : "attente";
+    else statut = "encaissee";
+
     const info: FactureInfo = {
       id: f.id,
       sujet: f.sujet,
       montantTTC: montantsPdf[f.id] ?? f.montant ?? null,
       facture: mf,
       encaissement,
+      encaissementPrevu,
+      reglementPrevu,
+      paye,
+      datePaiement,
       declaration,
       dateEncaissement: f.dateEncaissement,
       urssafFaite,
@@ -174,6 +218,7 @@ export function analyserFactures(
 
 export const STATUTS: Record<StatutFacture, { label: string; cls: string }> = {
   attente: { label: "En attente", cls: "bg-line-soft text-muted" },
+  retard: { label: "Paiement en retard", cls: "bg-[#3a1e1c] text-[#ffb4aa]" },
   encaissee: { label: "Encaissée", cls: "bg-[#1b2240] text-[#b7bcff]" },
   "a-declarer": { label: "À déclarer", cls: "bg-[#3a2e14] text-[#ffd98a]" },
   "a-verifier": { label: "Non cochée", cls: "bg-[#3a1e1c] text-[#ffb4aa]" },

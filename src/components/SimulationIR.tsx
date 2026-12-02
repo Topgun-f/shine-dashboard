@@ -9,7 +9,6 @@ import {
   URSSAF_RATE,
   cleDeclaration,
   computeCalc,
-  dateReglement,
   formatDateCourte,
   formatEur,
   formatPct,
@@ -89,21 +88,19 @@ export default function SimulationIR({
   const gainCommun = impotSepare !== null ? impotSepare - res.impotNet : null;
 
   // Une case par facture, nommée par son mois de facturation (comme le reste du
-  // dashboard) ; elle reste « à venir » tant que le règlement n'est pas arrivé.
-  const aujourdhui = new Date();
+  // dashboard) ; elle reste « à venir » tant que la facture n'est pas payée.
   const provisions = [...toutesAnnee]
     .filter((f) => f.montantTTC)
     .sort((a, b) => idxMois(a.facture) - idxMois(b.facture))
     .map((f) => {
       const cle = cleDeclaration(f.facture, "ir");
-      const reglement = dateReglement(f.encaissement);
       return {
         f,
         cle,
         fait: faits.has(cle),
         ir: computeCalc(f.montantTTC ?? 0, tauxPourProvision).ir,
-        reglement,
-        aVenir: reglement > aujourdhui,
+        reglement: f.datePaiement ?? f.reglementPrevu,
+        aVenir: !f.paye,
       };
     });
   const provisionne = provisions.filter((p) => p.fait && !p.aVenir).reduce((s, p) => s + p.ir, 0);
@@ -376,7 +373,7 @@ export default function SimulationIR({
                       />
                     </span>
                     <span className={`text-base font-bold ${p.fait ? "text-ir" : ""}`}>{formatEur(p.ir)}</span>
-                    <span className="text-[11px] text-faint">{p.aVenir ? `réglée le ${formatDateCourte(p.reglement)}` : `CA ${formatEur(p.f.montantTTC ?? 0)} · reçu le ${formatDateCourte(p.reglement)}`}</span>
+                    <span className="text-[11px] text-faint">{p.aVenir ? `non payée · prévue le ${formatDateCourte(p.reglement)}` : `CA ${formatEur(p.f.montantTTC ?? 0)} · reçu le ${formatDateCourte(p.reglement)}`}</span>
                   </label>
                 ))}
               </div>

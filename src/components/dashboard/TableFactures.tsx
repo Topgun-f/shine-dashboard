@@ -6,10 +6,10 @@ import { BoutonSecondaire, Card, IconeRefresh, Pastille, Titre } from "@/compone
 import {
   type FactureInfo,
   MOIS_NOMS_COURT,
-  MOIS_NOMS_LONG,
   STATUTS,
   cleDeclaration,
   computeCalc,
+  formatDateCourte,
   formatEur,
   formatPct,
   libelleMois,
@@ -124,8 +124,11 @@ function DetailSelection({
   );
 }
 
+const isoDate = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
 export default function TableFactures({
-  infos, limite, loading, error, email, pdfEnCours, periode, onPeriode, onRafraichir, basculer, onVoirTout, tauxIR,
+  infos, limite, loading, error, email, pdfEnCours, periode, onPeriode, onRafraichir, basculer, onPaiement, onVoirTout, tauxIR,
 }: {
   infos: FactureInfo[];
   limite?: number;
@@ -137,6 +140,8 @@ export default function TableFactures({
   onPeriode?: (p: string) => void;
   onRafraichir: () => void;
   basculer: (cle: string) => void;
+  /** Date ISO du paiement réel, ou false pour « pas encore payée » */
+  onPaiement: (f: FactureInfo, date: string | false) => void;
   onVoirTout?: () => void;
   /** Taux d'IR appliqué au détail des mois sélectionnés */
   tauxIR: number;
@@ -193,7 +198,7 @@ export default function TableFactures({
 
       {lignes.length > 0 ? (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] border-collapse text-[13px]">
+          <table className="w-full min-w-[880px] border-collapse text-[13px]">
             <thead>
               <tr className="text-left text-[11px] uppercase tracking-[0.04em] text-faint">
                 <th scope="col" className="w-10 border-b border-line px-3 py-2.5 font-semibold">
@@ -201,7 +206,7 @@ export default function TableFactures({
                 </th>
                 <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">Facture</th>
                 <th scope="col" className="border-b border-line px-3 py-2.5 text-right font-semibold">Montant TTC</th>
-                <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">Encaissement</th>
+                <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">Paiement reçu</th>
                 <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">URSSAF</th>
                 <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">TVA</th>
                 <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">Statut</th>
@@ -229,14 +234,43 @@ export default function TableFactures({
                     <td className="border-b border-[#1b1f28] p-3 text-right font-semibold">
                       {pdfEnCours === f.id ? <span className="text-faint">lecture…</span> : f.montantTTC !== null ? formatEur(f.montantTTC) : "—"}
                     </td>
-                    <td className="border-b border-[#1b1f28] p-3 text-muted">
-                      {MOIS_NOMS_LONG[f.encaissement.mois]} {f.encaissement.annee}
+                    <td className="border-b border-[#1b1f28] p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`${libelle} payée`}
+                          checked={f.paye}
+                          onChange={(e) => onPaiement(f, e.target.checked ? isoDate(new Date()) : false)}
+                          className="h-4 w-4 cursor-pointer accent-[#3dd68c]"
+                        />
+                        {f.paye ? (
+                          <input
+                            type="date"
+                            aria-label={`Date de paiement de la ${libelle.toLowerCase()}`}
+                            value={f.datePaiement ? isoDate(f.datePaiement) : ""}
+                            onChange={(e) => e.target.value && onPaiement(f, e.target.value)}
+                            className="rounded-md border border-line bg-bar px-2 py-1 text-xs text-txt outline-none [color-scheme:dark] focus:border-ca"
+                          />
+                        ) : (
+                          <span className={`whitespace-nowrap text-xs ${f.statut === "retard" ? "text-[#ffb4aa]" : "text-muted"}`}>
+                            {f.statut === "retard" ? "en retard · " : ""}prévu le {formatDateCourte(f.reglementPrevu)}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="border-b border-[#1b1f28] p-3">
-                      <CaseDeclaration fait={f.urssafFaite} onChange={() => basculer(cleDeclaration(f.facture, "urssaf"))} label={`décl. ${decl}`} />
+                      {f.paye ? (
+                        <CaseDeclaration fait={f.urssafFaite} onChange={() => basculer(cleDeclaration(f.facture, "urssaf"))} label={`décl. ${decl}`} />
+                      ) : (
+                        <span className="text-xs text-faint">après paiement</span>
+                      )}
                     </td>
                     <td className="border-b border-[#1b1f28] p-3">
-                      <CaseDeclaration fait={f.tvaFaite} onChange={() => basculer(cleDeclaration(f.facture, "tva"))} label={`décl. ${decl}`} />
+                      {f.paye ? (
+                        <CaseDeclaration fait={f.tvaFaite} onChange={() => basculer(cleDeclaration(f.facture, "tva"))} label={`décl. ${decl}`} />
+                      ) : (
+                        <span className="text-xs text-faint">après paiement</span>
+                      )}
                     </td>
                     <td className="border-b border-[#1b1f28] p-3">
                       <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${st.cls}`}>{st.label}</span>
