@@ -1,6 +1,7 @@
 import { CFP_RATE, URSSAF_RATE } from "./finance";
 import {
   type FoyerFiscal,
+  type ParametresIR,
   type RegimeBnc,
   type Situation,
   impotDeclarationsSeparees,
@@ -41,15 +42,8 @@ export const REGLAGES_IR_DEFAUT: ReglagesIR = {
   chargesDeductibles: 0,
 };
 
-/**
- * Simule l'impôt du foyer à partir des réglages et du CA annuel prévu.
- * `caHT` : recettes HT de l'année ; `baseDashboard` : CA HT − URSSAF − CFP,
- * la base sur laquelle le dashboard applique son taux.
- */
-export function simulerDepuisDashboard(r: ReglagesIR, caHT: number, baseDashboard: number) {
-  const montantBncLie = r.regimeBnc === "micro" ? caHT : baseDashboard;
-  const montantBnc = r.lieAuDashboard ? montantBncLie : r.montantBncManuel;
-  const foyer: FoyerFiscal = {
+export function construireFoyer(r: ReglagesIR, montantBnc: number): FoyerFiscal {
+  return {
     situation: r.situation,
     enfants: r.enfants,
     parentIsole: r.parentIsole,
@@ -60,19 +54,28 @@ export function simulerDepuisDashboard(r: ReglagesIR, caHT: number, baseDashboar
     autresRevenus: r.autresRevenus,
     chargesDeductibles: r.chargesDeductibles,
   };
-  const res = simulerIR(foyer);
-  const impotBnc = impotImputableBnc(foyer);
-  const impotSepare = r.situation === "couple" ? impotDeclarationsSeparees(foyer) : null;
-  // Taux qui, appliqué à la base du dashboard (CA HT − URSSAF − CFP), redonne
-  // l'impôt imputable à l'activité. Calculé aussi quand le montant est saisi à
-  // la main : en micro, la base correspondante est recettes × (1 − cotisations).
-  const base = r.lieAuDashboard
-    ? baseDashboard
+}
+
+/**
+ * Simule l'impôt du foyer pour l'année et en déduit `tauxCA` : la part du CA HT
+ * qui part en impôt sur le revenu. C'est ce taux que tout le dashboard applique.
+ * `caHT` : recettes HT de la base choisie (encaissé, estimation ou projection).
+ */
+export function simulerDepuisDashboard(r: ReglagesIR, caHT: number, params: ParametresIR) {
+  const montantBncLie = r.regimeBnc === "micro" ? caHT : caHT * (1 - URSSAF_RATE - CFP_RATE);
+  const montantBnc = r.lieAuDashboard ? montantBncLie : r.montantBncManuel;
+  const foyer = construireFoyer(r, montantBnc);
+  const res = simulerIR(foyer, params);
+  const impotBnc = impotImputableBnc(foyer, params);
+  const impotSepare = r.situation === "couple" ? impotDeclarationsSeparees(foyer, params) : null;
+  // CA HT de référence : en réel, le montant saisi est un bénéfice après cotisations
+  const caHTRef = r.lieAuDashboard
+    ? caHT
     : r.regimeBnc === "micro"
-      ? montantBnc * (1 - URSSAF_RATE - CFP_RATE)
-      : montantBnc;
-  const tauxEquivalent = base > 0 ? impotBnc / base : null;
-  return { foyer, montantBnc, montantBncLie, res, impotBnc, impotSepare, tauxEquivalent };
+      ? montantBnc
+      : montantBnc / (1 - URSSAF_RATE - CFP_RATE);
+  const tauxCA = caHTRef > 0 ? impotBnc / caHTRef : null;
+  return { foyer, montantBnc, montantBncLie, res, impotBnc, impotSepare, tauxCA, params };
 }
 
 export type SimulationDashboard = ReturnType<typeof simulerDepuisDashboard>;

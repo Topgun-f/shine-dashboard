@@ -6,7 +6,7 @@
 // taux moyens. Ordres de grandeur pour comparer, pas un calcul de paie.
 
 import { CFP_RATE, URSSAF_RATE } from "./finance";
-import { type FoyerFiscal, simulerIR } from "./impot";
+import { type FoyerFiscal, PARAMETRES_IR_2027, simulerIR } from "./impot";
 import type { ReglagesIR } from "./reglagesIR";
 
 export const PASS = 48060;
@@ -127,11 +127,11 @@ function foyerBase(r: ReglagesIR): FoyerFiscal {
   };
 }
 
-/** Impôt sur le revenu du foyer imputable à l'activité (avec − sans) */
+/** Impôt sur le revenu du foyer imputable à l'activité (avec − sans), au barème le plus récent */
 function irImputable(r: ReglagesIR, ajout: Partial<FoyerFiscal>): number {
   const base = foyerBase(r);
-  const sans = simulerIR(base).impotNet;
-  const avec = simulerIR({ ...base, ...ajout }).impotNet;
+  const sans = simulerIR(base, PARAMETRES_IR_2027).impotNet;
+  const avec = simulerIR({ ...base, ...ajout }, PARAMETRES_IR_2027).impotNet;
   return Math.max(0, avec - sans);
 }
 

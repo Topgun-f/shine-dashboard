@@ -1,18 +1,15 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import AFaire from "@/components/dashboard/AFaire";
-import Comparatif from "@/components/dashboard/Comparatif";
-import AppHeader, { type Onglet, type Vue } from "@/components/dashboard/AppHeader";
-import Echeances from "@/components/dashboard/Echeances";
-import GraphiqueCA from "@/components/dashboard/GraphiqueCA";
-import Indicateurs from "@/components/dashboard/Indicateurs";
-import InteretsComposes from "@/components/dashboard/InteretsComposes";
-import { NetCascade, Reserve } from "@/components/dashboard/Synthese";
-import TableFactures, { ConnexionGmail } from "@/components/dashboard/TableFactures";
-import SimulationIR from "@/components/SimulationIR";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Accueil from "@/components/v2/Accueil";
+import Entete, { type Onglet } from "@/components/v2/Entete";
+import Impots from "@/components/v2/Impots";
+import Outils, { PARAMETRES_DEFAUT, type Parametres } from "@/components/v2/Outils";
+import Registre, { ConnexionGmail, type PaiementDetecte } from "@/components/v2/Registre";
 import { agreger } from "@/lib/agregats";
-import { type FactureInfo, type Paiements, TAUX_IR_FIXE, analyserFactures, cleFacture, computeCalc, idxMois } from "@/lib/finance";
+import { calendrierImpot, declarationsMensuelles, echeancesICS, livreDesRecettesCSV, telecharger } from "@/lib/calendrier";
+import { type FactureInfo, type Paiements, analyserFactures, cleFacture, computeCalc, plafondMicro } from "@/lib/finance";
+import { parametresPourRevenus } from "@/lib/impot";
 import { REGLAGES_IR_DEFAUT, REGLAGES_IR_KEY, type ReglagesIR, simulerDepuisDashboard } from "@/lib/reglagesIR";
 import { useFacturesShine } from "@/lib/useFacturesShine";
 import { useStoredSet, useStoredValue } from "@/lib/useStored";
@@ -22,15 +19,42 @@ const DECLARATIONS_KEY = "shine-urssaf-declarations-faites";
 // CA d'avril 2026 déjà déclaré sur l'URSSAF avant la mise en place de ce suivi
 const DECLARATIONS_DEFAUT = ["urssaf-2026-04"];
 
+/** Cherche dans Gmail les virements reçus correspondant aux factures non payées */
+function useDetectionPaiements(infos: FactureInfo[], actif: boolean) {
+  const [detections, setDetections] = useState<Record<string, PaiementDetecte>>({});
+  const montants = useMemo(
+    () => [...new Set(infos.filter((f) => !f.paye && f.montantTTC).map((f) => (f.montantTTC as number).toFixed(2)))].join(","),
+    [infos],
+  );
+  useEffect(() => {
+    if (!actif || !montants) return;
+    let annule = false;
+    fetch(`/api/gmail/paiements?montants=${montants}`)
+      .then((r) => (r.ok ? r.json() : { resultats: [] }))
+      .then(({ resultats }: { resultats: ({ montant: number; trouve: boolean } & Partial<PaiementDetecte>)[] }) => {
+        if (annule) return;
+        const d: Record<string, PaiementDetecte> = {};
+        for (const r of resultats ?? []) {
+          if (r.trouve) d[r.montant.toFixed(2)] = { montant: r.montant, date: r.date ?? null, sujet: r.sujet ?? "" };
+        }
+        setDetections(d);
+      })
+      .catch(() => {});
+    return () => {
+      annule = true;
+    };
+  }, [montants, actif]);
+  return detections;
+}
+
 export default function Home() {
   const anneeCourante = new Date().getFullYear();
-  const [onglet, setOnglet] = useState<Onglet>("apercu");
+  const [onglet, setOnglet] = useState<Onglet>("accueil");
   const [annee, setAnnee] = useState(anneeCourante);
-  const [vue, setVue] = useStoredValue<Vue>("shine-vue", "encaisse");
   const [periode, setPeriode] = useStoredValue("shine-periode-gmail", "548d");
   const [caProjection, setCaProjection] = useStoredValue("shine-ca-projection", 154000);
-  const [modeTaux, setModeTaux] = useStoredValue<"fixe" | "simule">("shine-mode-taux-ir", "simule");
   const [reglagesStockes, setReglages] = useStoredValue<ReglagesIR>(REGLAGES_IR_KEY, REGLAGES_IR_DEFAUT);
+  const [parametresStockes, setParametres] = useStoredValue<Parametres>("shine-parametres", PARAMETRES_DEFAUT);
   const [faits, basculer] = useStoredSet(DECLARATIONS_KEY, DECLARATIONS_DEFAUT);
   const [paiements, setPaiements] = useStoredValue<Paiements>("shine-paiements", {});
   // Date ISO du paiement réel, ou false pour « pas encore payée »
@@ -38,21 +62,16 @@ export default function Home() {
     (f: FactureInfo, date: string | false) => setPaiements((prev) => ({ ...prev, [cleFacture(f.facture)]: date })),
     [setPaiements],
   );
-  const marquerPayeeAujourdhui = useCallback(
-    (f: FactureInfo) => {
-      const d = new Date();
-      definirPaiement(f, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
-    },
-    [definirPaiement],
-  );
 
   const g = useFacturesShine(periode);
   const reglages = useMemo(() => ({ ...REGLAGES_IR_DEFAUT, ...reglagesStockes }), [reglagesStockes]);
+  const parametres = useMemo(() => ({ ...PARAMETRES_DEFAUT, ...parametresStockes }), [parametresStockes]);
 
   const infos = useMemo(
     () => analyserFactures(g.factures, g.montantsPdf, faits, paiements),
     [g.factures, g.montantsPdf, faits, paiements],
   );
+  const detections = useDetectionPaiements(infos, g.connecte);
 
   // Chiffre d'affaires de l'année affichée (ne dépend pas du taux d'impôt)
   const agCA = useMemo(() => agreger(infos, annee, 0), [infos, annee]);
@@ -63,7 +82,7 @@ export default function Home() {
     return agCA.caADate + agCA.caPrevu + moisVides * agCA.moyenne;
   }, [agCA, annee, anneeCourante]);
 
-  // Bases possibles (TTC) pour la simulation d'impôt liée au dashboard
+  // Bases possibles (TTC) pour la simulation d'impôt
   const basesCA = useMemo(
     () => ({
       encaisse: agCA.caADate,
@@ -72,22 +91,15 @@ export default function Home() {
     }),
     [agCA.caADate, agCA.caPrevu, estimation, caProjection],
   );
-  const caSimTTC = basesCA[reglages.baseCA] ?? basesCA.encaisse;
-  const calcSim = useMemo(() => computeCalc(caSimTTC), [caSimTTC]);
+  const calcSim = useMemo(() => computeCalc(basesCA[reglages.baseCA] ?? basesCA.encaisse), [basesCA, reglages.baseCA]);
 
-  // Simulation IR → taux appliqué partout dans le dashboard
-  const sim = useMemo(
-    () => simulerDepuisDashboard(reglages, calcSim.caHT, calcSim.baseIR),
-    [reglages, calcSim],
-  );
-  const tauxSimuleActif = modeTaux === "simule" && sim.tauxEquivalent !== null;
-  const tauxIR = tauxSimuleActif ? (sim.tauxEquivalent as number) : TAUX_IR_FIXE;
+  // Simulation du foyer au barème de l'année des revenus → part du CA HT qui part en impôt
+  const params = parametresPourRevenus(annee);
+  const sim = useMemo(() => simulerDepuisDashboard(reglages, calcSim.caHT, params), [reglages, calcSim.caHT, params]);
+  const tauxIR = sim.tauxCA ?? 0;
 
   const ag = useMemo(() => agreger(infos, annee, tauxIR), [infos, annee, tauxIR]);
-  const calc = useMemo(
-    () => computeCalc(vue === "encaisse" ? ag.caADate : caProjection, tauxIR),
-    [vue, ag.caADate, caProjection, tauxIR],
-  );
+  const plafond = useMemo(() => plafondMicro(annee, parametres.dateDebut), [annee, parametres.dateDebut]);
 
   const annees = useMemo(() => {
     const s = new Set<number>([anneeCourante]);
@@ -95,121 +107,91 @@ export default function Home() {
     return [...s].sort((a, b) => b - a);
   }, [infos, anneeCourante]);
 
-  const toutesAnnee = useMemo(() => infos.filter((f) => f.encaissement.annee === annee), [infos, annee]);
-  const nom = g.session?.user?.name ?? "";
-  const initiales = nom ? nom.split(/\s+/).map((m) => m[0]).slice(0, 2).join("").toUpperCase() : null;
+  const exporterCSV = useCallback(
+    () => telecharger(`livre-des-recettes-${annee}.csv`, livreDesRecettesCSV(infos, annee, parametres.client), "text/csv;charset=utf-8"),
+    [infos, annee, parametres.client],
+  );
+  const exporterICS = useCallback(() => {
+    const ev = [...declarationsMensuelles(), ...calendrierImpot(anneeCourante, simulerDepuisDashboard(reglages, calcSim.caHT, parametresPourRevenus(anneeCourante)).impotBnc)];
+    telecharger("shine-echeances.ics", echeancesICS(ev.sort((a, b) => a.date.getTime() - b.date.getTime())), "text/calendar;charset=utf-8");
+  }, [anneeCourante, reglages, calcSim.caHT]);
+
   const afficherConnexion = !g.connecte && g.status !== "loading";
+  const registreProps = {
+    infos,
+    tauxIR,
+    basculer,
+    onPaiement: definirPaiement,
+    loading: g.loading,
+    error: g.error,
+    pdfEnCours: g.pdfEnCours,
+    detections,
+  };
 
   return (
     <main className="min-h-screen bg-ink text-sm text-txt">
-      <AppHeader
-        onglet={onglet}
-        onOnglet={setOnglet}
-        vue={vue}
-        onVue={setVue}
-        annee={annee}
-        annees={annees}
-        onAnnee={setAnnee}
-        initiales={initiales}
-      />
+      <Entete onglet={onglet} onOnglet={setOnglet} annee={annee} annees={annees} onAnnee={setAnnee} />
 
-      <div className="mx-auto box-border flex max-w-[1280px] flex-col gap-6 px-5 pb-12 pt-7 sm:px-8">
-        {onglet === "apercu" && (
+      <div className="mx-auto box-border flex max-w-[1120px] flex-col gap-12 px-5 pb-16 pt-10 sm:px-8">
+        {onglet === "accueil" && (
           <>
             {afficherConnexion && <ConnexionGmail />}
-            <AFaire
-              ag={ag}
-              tauxIR={tauxIR}
-              faits={faits}
-              basculer={basculer}
-              onVoirEcheances={() => setOnglet("echeances")}
-              onMarquerPayee={marquerPayeeAujourdhui}
-            />
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-              <NetCascade
-                calc={calc}
-                vue={vue}
-                tauxIR={tauxIR}
-                libelleTaux={tauxSimuleActif ? "Taux IR simulé" : "Taux IR fixe"}
-                caProjection={caProjection}
-                onCaProjection={setCaProjection}
-                estimation={estimation}
-                annee={annee}
-              />
-              <Reserve ag={ag} tauxIR={tauxIR} annee={annee} />
-            </div>
-            <Indicateurs
+            <Accueil
               ag={ag}
               annee={annee}
-              calc={calc}
               tauxIR={tauxIR}
-              tauxSimuleActif={tauxSimuleActif}
-              onOuvrirImpots={() => setOnglet("impots")}
+              plafond={plafond}
+              faits={faits}
+              basculer={basculer}
+              onPaiement={definirPaiement}
+              detections={detections}
+              registre={g.connecte ? <Registre {...registreProps} limite={5} onVoirTout={() => setOnglet("factures")} /> : null}
             />
-            <GraphiqueCA ag={ag} annee={annee} />
-            {g.connecte && (
-              <TableFactures
-                infos={infos}
-                limite={5}
-                loading={g.loading}
-                error={g.error}
-                pdfEnCours={g.pdfEnCours}
-                onRafraichir={g.rafraichir}
-                basculer={basculer}
-                onPaiement={definirPaiement}
-                onVoirTout={() => setOnglet("factures")}
-                tauxIR={tauxIR}
-              />
-            )}
           </>
         )}
 
-        {onglet === "factures" && (
-          afficherConnexion ? <ConnexionGmail /> : (
-            <TableFactures
-              infos={infos}
-              loading={g.loading}
-              error={g.error}
+        {onglet === "factures" &&
+          (afficherConnexion ? (
+            <ConnexionGmail />
+          ) : (
+            <Registre
+              {...registreProps}
               email={g.session?.user?.email}
-              pdfEnCours={g.pdfEnCours}
               periode={periode}
               onPeriode={setPeriode}
               onRafraichir={g.rafraichir}
-              basculer={basculer}
-              onPaiement={definirPaiement}
-              tauxIR={tauxIR}
+              onExport={exporterCSV}
             />
-          )
-        )}
+          ))}
 
         {onglet === "impots" && (
-          <SimulationIR
+          <Impots
             r={reglages}
             setR={(fn) => setReglages((prev) => fn({ ...REGLAGES_IR_DEFAUT, ...prev }))}
             sim={sim}
-            caTTC={caSimTTC}
-            caHT={calcSim.caHT}
-            baseDashboard={calcSim.baseIR}
             basesCA={basesCA}
+            caHT={calcSim.caHT}
             annee={annee}
-            modeTaux={modeTaux}
-            onModeTaux={setModeTaux}
-            toutesAnnee={toutesAnnee}
-            faits={faits}
-            basculer={basculer}
+            ag={ag}
+            caProjection={caProjection}
+            onCaProjection={setCaProjection}
           />
         )}
 
-        {onglet === "echeances" && (
-          <Echeances infos={infos.filter((f) => idxMois(f.declaration) >= idxMois({ mois: 0, annee: annee - 1 }))} faits={faits} basculer={basculer} annee={annee} />
+        {onglet === "outils" && (
+          <Outils
+            caHT={calcSim.caHT}
+            foyer={reglages}
+            parametres={parametres}
+            onParametres={setParametres}
+            onExportCSV={exporterCSV}
+            onExportICS={exporterICS}
+            annee={annee}
+          />
         )}
 
-        {onglet === "interets" && <InteretsComposes />}
-
-        {onglet === "comparatif" && <Comparatif caHTDashboard={calcSim.caHT} foyer={reglages} />}
-
-        <p className="m-0 text-[11px] text-faint">
-          Taux 2026 : URSSAF micro-BNC 25,6 %, CFP 0,2 %, TVA 20 %, barème IR LF 2026 · Non contractuel
+        <p className="m-0 text-xs text-faint">
+          Micro-BNC : URSSAF 25,6 %, formation professionnelle 0,2 %, TVA 20 % · impôt au {params.label.charAt(0).toLowerCase() + params.label.slice(1)} · non contractuel
         </p>
       </div>
     </main>
