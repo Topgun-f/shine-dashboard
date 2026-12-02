@@ -9,10 +9,12 @@ import {
   URSSAF_RATE,
   cleDeclaration,
   computeCalc,
+  dateReglement,
+  formatDateCourte,
   formatEur,
   formatPct,
   idxMois,
-  moisCourant,
+  libelleMois,
 } from "@/lib/finance";
 import { PARAMETRES_IR_2026 } from "@/lib/impot";
 import { REGLAGES_IR_DEFAUT, type ReglagesIR, type SimulationDashboard } from "@/lib/reglagesIR";
@@ -60,7 +62,7 @@ function Ligne({ label, value, cls = "", fort }: { label: string; value: string;
 }
 
 export default function SimulationIR({
-  r, setR, sim, caTTC, caHT, baseDashboard, annee, modeTaux, onModeTaux, encaisseesAnnee, toutesAnnee, faits, basculer,
+  r, setR, sim, caTTC, caHT, baseDashboard, annee, modeTaux, onModeTaux, toutesAnnee, faits, basculer,
 }: {
   r: ReglagesIR;
   setR: (fn: (prev: ReglagesIR) => ReglagesIR) => void;
@@ -71,7 +73,6 @@ export default function SimulationIR({
   annee: number;
   modeTaux: "fixe" | "simule";
   onModeTaux: (m: "fixe" | "simule") => void;
-  encaisseesAnnee: FactureInfo[];
   toutesAnnee: FactureInfo[];
   faits: Set<string>;
   basculer: (cle: string) => void;
@@ -87,19 +88,22 @@ export default function SimulationIR({
   const coutMarginal = URSSAF_RATE + CFP_RATE + res.tmi * partImposable;
   const gainCommun = impotSepare !== null ? impotSepare - res.impotNet : null;
 
-  const iNow = idxMois(moisCourant());
-  const encaissees = new Set(encaisseesAnnee.map((f) => f.id));
+  // Une case par facture, nommée par son mois de facturation (comme le reste du
+  // dashboard) ; elle reste « à venir » tant que le règlement n'est pas arrivé.
+  const aujourdhui = new Date();
   const provisions = [...toutesAnnee]
     .filter((f) => f.montantTTC)
-    .sort((a, b) => idxMois(a.encaissement) - idxMois(b.encaissement))
+    .sort((a, b) => idxMois(a.facture) - idxMois(b.facture))
     .map((f) => {
       const cle = cleDeclaration(f.facture, "ir");
+      const reglement = dateReglement(f.encaissement);
       return {
         f,
         cle,
         fait: faits.has(cle),
         ir: computeCalc(f.montantTTC ?? 0, tauxPourProvision).ir,
-        aVenir: !encaissees.has(f.id) && idxMois(f.encaissement) > iNow,
+        reglement,
+        aVenir: reglement > aujourdhui,
       };
     });
   const provisionne = provisions.filter((p) => p.fait && !p.aVenir).reduce((s, p) => s + p.ir, 0);
@@ -343,13 +347,13 @@ export default function SimulationIR({
 
           <Card aria-labelledby="titre-prov" className="flex flex-col gap-3.5 p-6">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <Titre id="titre-prov" sub={`Taux ${formatPct(tauxPourProvision)} · par mois d'encaissement`}>Provision mois par mois</Titre>
+              <Titre id="titre-prov" sub={`Taux ${formatPct(tauxPourProvision)} · une case par facture`}>Provision mois par mois</Titre>
               <span className="text-xs text-muted">Coche quand le virement vers la poche Impôts est fait</span>
             </div>
             {provisions.length === 0 ? (
               <div className="py-4 text-center text-sm text-faint">Aucune facture encaissée en {annee} pour l&apos;instant</div>
             ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2.5">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2.5">
                 {provisions.map((p) => (
                   <label
                     key={p.cle}
@@ -358,9 +362,13 @@ export default function SimulationIR({
                     }`}
                   >
                     <span className="flex items-center justify-between text-xs text-muted">
-                      {MOIS_NOMS_LONG[p.f.encaissement.mois]}
+                      <span>
+                        Facture {MOIS_NOMS_LONG[p.f.facture.mois].toLowerCase()}
+                        {p.f.facture.annee !== annee && ` ${p.f.facture.annee}`}
+                      </span>
                       <input
                         type="checkbox"
+                        aria-label={`Provision de la facture ${libelleMois(p.f.facture).toLowerCase()} virée`}
                         checked={p.fait}
                         disabled={p.aVenir}
                         onChange={() => basculer(p.cle)}
@@ -368,7 +376,7 @@ export default function SimulationIR({
                       />
                     </span>
                     <span className={`text-base font-bold ${p.fait ? "text-ir" : ""}`}>{formatEur(p.ir)}</span>
-                    <span className="text-[11px] text-faint">{p.aVenir ? "à venir" : `CA ${formatEur(p.f.montantTTC ?? 0)}`}</span>
+                    <span className="text-[11px] text-faint">{p.aVenir ? `réglée le ${formatDateCourte(p.reglement)}` : `CA ${formatEur(p.f.montantTTC ?? 0)} · reçu le ${formatDateCourte(p.reglement)}`}</span>
                   </label>
                 ))}
               </div>

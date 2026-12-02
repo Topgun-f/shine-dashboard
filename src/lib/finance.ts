@@ -67,6 +67,12 @@ export function moisFactureADeclarer(ref: Date = new Date()): Mois {
   return decaler(moisCourant(ref), -(DELAI_ENCAISSEMENT + 1));
 }
 
+/** Date de règlement d'une facture : le 30 du mois d'encaissement (dernier jour en février) */
+export function dateReglement(encaissement: Mois): Date {
+  const jour = Math.min(30, new Date(encaissement.annee, encaissement.mois + 1, 0).getDate());
+  return new Date(encaissement.annee, encaissement.mois, jour);
+}
+
 /** Échéance URSSAF : dernier jour du mois de déclaration */
 export function echeanceMois(m: Mois): Date {
   return new Date(m.annee, m.mois + 1, 0);

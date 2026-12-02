@@ -10,6 +10,7 @@ import {
   URSSAF_RATE,
   cleDeclaration,
   computeCalc,
+  dateReglement,
   decaler,
   echeanceMois,
   formatDateCourte,
@@ -50,9 +51,8 @@ export default function AFaire({
   const j = joursAvant(echeance);
   const introuvable = `Facture de ${libelleMois(factDecl).toLowerCase()} introuvable dans Gmail`;
 
-  const factIR = decaler(now, -DELAI_ENCAISSEMENT);
-  const fIR = ag.factureEncaisseeCeMois;
-  const ir = fIR?.montantTTC ? computeCalc(fIR.montantTTC, tauxIR).ir : null;
+  // Provision : même facture que les déclarations du mois (réglée le mois dernier)
+  const ir = ttc !== null ? computeCalc(ttc, tauxIR).ir : null;
 
   const taches: Tache[] = [
     {
@@ -76,7 +76,7 @@ export default function AFaire({
       sub: ttc !== null ? "Date limite selon ton SIE" : introuvable,
     },
     {
-      cle: cleDeclaration(factIR, "ir"),
+      cle: cleDeclaration(factDecl, "ir"),
       tag: "Impôt · provision",
       tagCls: "text-ir",
       badge: "Ce mois-ci",
@@ -84,8 +84,8 @@ export default function AFaire({
       titre: "Virer la provision d'impôt vers ta poche Impôts",
       montant: ir !== null ? formatEur(ir) : "—",
       sub: ir !== null
-        ? `Facture de ${MOIS_NOMS_LONG[factIR.mois].toLowerCase()} · taux ${formatPct(tauxIR)}`
-        : `Facture de ${libelleMois(factIR).toLowerCase()} introuvable dans Gmail`,
+        ? `Facture de ${MOIS_NOMS_LONG[factDecl.mois].toLowerCase()} · réglée le ${formatDateCourte(dateReglement(decaler(factDecl, DELAI_ENCAISSEMENT)))} · taux ${formatPct(tauxIR)}`
+        : introuvable,
     },
   ];
 
