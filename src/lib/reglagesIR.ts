@@ -1,3 +1,4 @@
+import { CFP_RATE, URSSAF_RATE } from "./finance";
 import {
   type FoyerFiscal,
   type RegimeBnc,
@@ -9,7 +10,11 @@ import {
 
 export const REGLAGES_IR_KEY = "shine-simulation-ir";
 
+/** Chiffre d'affaires sur lequel la simulation est calculée quand elle est liée au dashboard */
+export type BaseCA = "encaisse" | "estimation" | "projection";
+
 export interface ReglagesIR {
+  baseCA: BaseCA;
   situation: Situation;
   enfants: number;
   parentIsole: boolean;
@@ -23,6 +28,7 @@ export interface ReglagesIR {
 }
 
 export const REGLAGES_IR_DEFAUT: ReglagesIR = {
+  baseCA: "encaisse",
   situation: "seul",
   enfants: 0,
   parentIsole: false,
@@ -57,8 +63,15 @@ export function simulerDepuisDashboard(r: ReglagesIR, caHT: number, baseDashboar
   const res = simulerIR(foyer);
   const impotBnc = impotImputableBnc(foyer);
   const impotSepare = r.situation === "couple" ? impotDeclarationsSeparees(foyer) : null;
-  // Taux qui, appliqué à la base du dashboard, redonne l'impôt imputable à l'activité
-  const tauxEquivalent = r.lieAuDashboard && baseDashboard > 0 ? impotBnc / baseDashboard : null;
+  // Taux qui, appliqué à la base du dashboard (CA HT − URSSAF − CFP), redonne
+  // l'impôt imputable à l'activité. Calculé aussi quand le montant est saisi à
+  // la main : en micro, la base correspondante est recettes × (1 − cotisations).
+  const base = r.lieAuDashboard
+    ? baseDashboard
+    : r.regimeBnc === "micro"
+      ? montantBnc * (1 - URSSAF_RATE - CFP_RATE)
+      : montantBnc;
+  const tauxEquivalent = base > 0 ? impotBnc / base : null;
   return { foyer, montantBnc, montantBncLie, res, impotBnc, impotSepare, tauxEquivalent };
 }
 

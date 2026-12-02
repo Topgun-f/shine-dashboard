@@ -16,7 +16,13 @@ import {
   libelleMois,
 } from "@/lib/finance";
 import { PARAMETRES_IR_2026 } from "@/lib/impot";
-import { REGLAGES_IR_DEFAUT, type ReglagesIR, type SimulationDashboard } from "@/lib/reglagesIR";
+import { type BaseCA, REGLAGES_IR_DEFAUT, type ReglagesIR, type SimulationDashboard } from "@/lib/reglagesIR";
+
+const LIBELLES_BASE: Record<BaseCA, { label: string; aide: string }> = {
+  encaisse: { label: "Encaissé à date", aide: "Uniquement les factures payées cette année" },
+  estimation: { label: "Estimation fin d'année", aide: "Encaissé + factures attendues + mois restants à la moyenne" },
+  projection: { label: "Projection saisie", aide: "Le CA annuel prévu de la vue d'ensemble" },
+};
 
 const COULEURS_TRANCHES = ["#3A4050", "#7FB2FF", "#8B93FF", "#F5B83D", "#FF7A6B"];
 
@@ -61,7 +67,7 @@ function Ligne({ label, value, cls = "", fort }: { label: string; value: string;
 }
 
 export default function SimulationIR({
-  r, setR, sim, caTTC, caHT, baseDashboard, annee, modeTaux, onModeTaux, toutesAnnee, faits, basculer,
+  r, setR, sim, caTTC, caHT, baseDashboard, basesCA, annee, modeTaux, onModeTaux, toutesAnnee, faits, basculer,
 }: {
   r: ReglagesIR;
   setR: (fn: (prev: ReglagesIR) => ReglagesIR) => void;
@@ -69,6 +75,8 @@ export default function SimulationIR({
   caTTC: number;
   caHT: number;
   baseDashboard: number;
+  /** CA TTC de l'année selon la base choisie */
+  basesCA: Record<BaseCA, number>;
   annee: number;
   modeTaux: "fixe" | "simule";
   onModeTaux: (m: "fixe" | "simule") => void;
@@ -119,7 +127,10 @@ export default function SimulationIR({
         <div>
           <h1 className="m-0 font-display text-[26px] font-bold tracking-[-0.02em]">Impôt sur le revenu {annee}</h1>
           <div className="mt-1 text-[13px] text-muted">
-            {PARAMETRES_IR_2026.label} · projection sur {formatEur(caTTC)} TTC ({formatEur(caHT)} HT)
+            {PARAMETRES_IR_2026.label} ·{" "}
+            {r.lieAuDashboard
+              ? `${LIBELLES_BASE[r.baseCA].label.toLowerCase()} : ${formatEur(caHT)} HT (${formatEur(caTTC)} TTC)`
+              : `recettes saisies à la main : ${formatEur(sim.montantBnc)}`}
           </div>
         </div>
         <button type="button" onClick={() => setR(() => REGLAGES_IR_DEFAUT)} className="text-xs text-faint hover:text-muted">
@@ -176,8 +187,38 @@ export default function SimulationIR({
                 }}
                 className="h-4 w-4 accent-[#8b93ff]"
               />
-              Lier au CA annuel prévu
+              Lier au CA du dashboard
             </label>
+            {r.lieAuDashboard && (
+              <div role="radiogroup" aria-label="Chiffre d'affaires utilisé" className="flex flex-col gap-1.5">
+                {(Object.keys(LIBELLES_BASE) as BaseCA[]).map((b) => {
+                  const actif = r.baseCA === b;
+                  return (
+                    <label
+                      key={b}
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-[9px] border px-3 py-2 transition-colors ${
+                        actif ? "border-[#3a4080] bg-[#151a33]" : "border-line bg-bar hover:bg-panel-2"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="base-ca"
+                        checked={actif}
+                        onChange={() => maj("baseCA", b)}
+                        className="mt-0.5 h-4 w-4 accent-[#8b93ff]"
+                      />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="flex items-baseline justify-between gap-2 text-[13px]">
+                          <span className={actif ? "font-semibold text-txt" : "text-muted"}>{LIBELLES_BASE[b].label}</span>
+                          <span className="font-semibold">{formatEur(basesCA[b] / 1.2)} HT</span>
+                        </span>
+                        <span className="text-[11px] text-faint">{LIBELLES_BASE[b].aide}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
             <ChampEuro
               id="montant-bnc"
               label={r.regimeBnc === "micro" ? "Recettes HT de l'année" : "Bénéfice BNC (recettes − charges)"}
@@ -311,7 +352,7 @@ export default function SimulationIR({
               </div>
               <div className="text-xs text-muted">
                 {tauxEquivalent === null
-                  ? "Lie la simulation au CA annuel prévu pour pouvoir appliquer le taux."
+                  ? "Renseigne un chiffre d'affaires pour pouvoir appliquer le taux."
                   : irFixe >= impotBnc
                     ? `${formatEur(irFixe - impotBnc)} de moins à bloquer sur l'année avec le taux simulé.`
                     : `Le taux simulé demande ${formatEur(impotBnc - irFixe)} de plus que les 24 % fixes.`}
