@@ -4,25 +4,24 @@ import { IconeCheck } from "@/components/ui";
 import type { Agregats } from "@/lib/agregats";
 import {
   CFP_RATE,
-  DELAI_ENCAISSEMENT,
+  type FactureInfo,
   MOIS_NOMS_LONG,
   TVA_RATE,
   URSSAF_RATE,
   cleDeclaration,
   computeCalc,
-  dateReglement,
-  decaler,
   echeanceMois,
   formatDateCourte,
   formatEur,
   formatPct,
   joursAvant,
   libelleMois,
-  moisFactureADeclarer,
 } from "@/lib/finance";
 
 interface Tache {
-  cle: string;
+  id: string;
+  /** Cases à cocher ensemble (une par facture concernée) */
+  cles: string[];
   tag: string;
   tagCls: string;
   badge: string;
@@ -30,64 +29,90 @@ interface Tache {
   titre: string;
   montant: string;
   sub: string;
+  /** Action spécifique à la place de « Fait » (ex. marquer une facture payée) */
+  action?: { label: string; onClick: () => void };
 }
 
+const nomsFactures = (fs: FactureInfo[]) =>
+  fs.map((f) => MOIS_NOMS_LONG[f.facture.mois].toLowerCase()).join(", ");
+
 export default function AFaire({
-  ag, tauxIR, faits, basculer, onVoirEcheances,
+  ag, tauxIR, faits, basculer, onVoirEcheances, onMarquerPayee,
 }: {
   ag: Agregats;
   tauxIR: number;
   faits: Set<string>;
-  basculer: (cle: string) => void;
+  basculer: (cle: string, valeur?: boolean) => void;
   onVoirEcheances: () => void;
+  onMarquerPayee: (f: FactureInfo) => void;
 }) {
   const now = ag.maintenant;
-  const factDecl = moisFactureADeclarer();
-  const moisEnc = decaler(now, -1);
-  const fDecl = ag.factureADeclarer;
-  const ttc = fDecl?.montantTTC ?? null;
-  const ht = ttc !== null ? ttc / (1 + TVA_RATE) : null;
+  const moisEnc = ag.moisADeclarer;
+  const nomMoisEnc = MOIS_NOMS_LONG[moisEnc.mois].toLowerCase();
+  const fs = ag.aDeclarer;
+  const ttc = fs.reduce((t, f) => t + (f.montantTTC ?? 0), 0);
+  const ht = ttc / (1 + TVA_RATE);
   const echeance = echeanceMois(now);
   const j = joursAvant(echeance);
-  const introuvable = `Facture de ${libelleMois(factDecl).toLowerCase()} introuvable dans Gmail`;
-
-  // Provision : même facture que les déclarations du mois (réglée le mois dernier)
-  const ir = ttc !== null ? computeCalc(ttc, tauxIR).ir : null;
+  const zero = `${moisEnc.annee}-${String(moisEnc.mois + 1).padStart(2, "0")}`;
+  const cles = (type: "urssaf" | "tva" | "ir") =>
+    fs.length > 0 ? fs.map((f) => cleDeclaration(f.facture, type)) : [`${type}-zero-${zero}`];
+  const factures = fs.length > 1 ? `factures de ${nomsFactures(fs)}` : fs.length === 1 ? `facture de ${nomsFactures(fs)}` : "";
+  const ir = computeCalc(ttc, tauxIR).ir;
 
   const taches: Tache[] = [
     {
-      cle: cleDeclaration(factDecl, "urssaf"),
+      id: "urssaf",
+      cles: cles("urssaf"),
       tag: "URSSAF",
       tagCls: "text-urssaf",
       badge: `${j >= 0 ? `J-${j}` : `J+${-j}`} · ${formatDateCourte(echeance)}`,
       badgeCls: j <= 5 ? "bg-[#3a1e1c] text-[#ffb4aa]" : "bg-[#2a2140] text-[#d9c2ff]",
-      titre: `Déclarer le CA encaissé en ${MOIS_NOMS_LONG[moisEnc.mois].toLowerCase()}`,
-      montant: ht !== null ? `${formatEur(ht)} HT` : "—",
-      sub: ht !== null ? `Cotisations + CFP : ${formatEur(ht * (URSSAF_RATE + CFP_RATE))}` : introuvable,
+      titre: `Déclarer le CA encaissé en ${nomMoisEnc}`,
+      montant: `${formatEur(ht)} HT`,
+      sub: fs.length > 0
+        ? `Cotisations + CFP : ${formatEur(ht * (URSSAF_RATE + CFP_RATE))} · ${factures}`
+        : `Aucun paiement reçu en ${nomMoisEnc} : déclaration à 0 €`,
     },
     {
-      cle: cleDeclaration(factDecl, "tva"),
+      id: "tva",
+      cles: cles("tva"),
       tag: "TVA · CA3",
       tagCls: "text-tva",
       badge: MOIS_NOMS_LONG[now.mois],
       badgeCls: "bg-[#3a1e1c] text-[#ffb4aa]",
-      titre: `TVA collectée sur les encaissements de ${MOIS_NOMS_LONG[moisEnc.mois].toLowerCase()}`,
-      montant: ttc !== null ? formatEur(ttc * (TVA_RATE / (1 + TVA_RATE))) : "—",
-      sub: ttc !== null ? "Date limite selon ton SIE" : introuvable,
+      titre: `TVA collectée sur les encaissements de ${nomMoisEnc}`,
+      montant: formatEur(ttc * (TVA_RATE / (1 + TVA_RATE))),
+      sub: fs.length > 0 ? "Date limite selon ton SIE" : "Déclaration « néant » si rien n'a été encaissé",
     },
-    {
-      cle: cleDeclaration(factDecl, "ir"),
+  ];
+  if (fs.length > 0) {
+    taches.push({
+      id: "ir",
+      cles: cles("ir"),
       tag: "Impôt · provision",
       tagCls: "text-ir",
       badge: "Ce mois-ci",
       badgeCls: "bg-[#3a2e14] text-[#ffd98a]",
       titre: "Virer la provision d'impôt vers ta poche Impôts",
-      montant: ir !== null ? formatEur(ir) : "—",
-      sub: ir !== null
-        ? `Facture de ${MOIS_NOMS_LONG[factDecl.mois].toLowerCase()} · réglée le ${formatDateCourte(dateReglement(decaler(factDecl, DELAI_ENCAISSEMENT)))} · taux ${formatPct(tauxIR)}`
-        : introuvable,
-    },
-  ];
+      montant: formatEur(ir),
+      sub: `${factures.charAt(0).toUpperCase()}${factures.slice(1)} · taux ${formatPct(tauxIR)}`,
+    });
+  }
+  for (const f of ag.enRetard) {
+    taches.push({
+      id: `retard-${f.id}`,
+      cles: [],
+      tag: "Paiement en retard",
+      tagCls: "text-tva",
+      badge: `prévu le ${formatDateCourte(f.reglementPrevu)}`,
+      badgeCls: "bg-[#3a1e1c] text-[#ffb4aa]",
+      titre: `Relancer le client : facture de ${libelleMois(f.facture).toLowerCase()}`,
+      montant: formatEur(f.montantTTC ?? 0),
+      sub: "Coche-la payée dès que le virement arrive",
+      action: { label: "Payée", onClick: () => onMarquerPayee(f) },
+    });
+  }
 
   return (
     <section aria-labelledby="titre-afaire" className="flex flex-col gap-3">
@@ -101,10 +126,10 @@ export default function AFaire({
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3">
         {taches.map((t) => {
-          const fait = faits.has(t.cle);
+          const fait = t.cles.length > 0 && t.cles.every((c) => faits.has(c));
           return (
             <article
-              key={t.cle}
+              key={t.id}
               className={`flex flex-col gap-2.5 rounded-[14px] border px-[18px] py-4 transition-colors ${
                 fait ? "border-[#1d3a2a] bg-[#0f1612]" : "border-line bg-panel"
               }`}
@@ -123,14 +148,14 @@ export default function AFaire({
                 </div>
                 <button
                   type="button"
-                  aria-pressed={fait}
-                  onClick={() => basculer(t.cle)}
+                  aria-pressed={t.action ? undefined : fait}
+                  onClick={() => (t.action ? t.action.onClick() : t.cles.forEach((c) => basculer(c, !fait)))}
                   className={`flex min-h-9 shrink-0 items-center gap-1.5 rounded-[9px] border px-3 text-xs font-medium transition-colors ${
                     fait ? "border-[#1d3a2a] bg-[#13291e] text-net" : "border-line-strong bg-panel-2 text-txt hover:bg-chip"
                   }`}
                 >
                   <IconeCheck />
-                  {fait ? "Annuler" : "Fait"}
+                  {t.action ? t.action.label : fait ? "Annuler" : "Fait"}
                 </button>
               </div>
             </article>

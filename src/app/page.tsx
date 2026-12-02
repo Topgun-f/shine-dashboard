@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import AFaire from "@/components/dashboard/AFaire";
 import Comparatif from "@/components/dashboard/Comparatif";
 import AppHeader, { type Onglet, type Vue } from "@/components/dashboard/AppHeader";
@@ -12,7 +12,7 @@ import { NetCascade, Reserve } from "@/components/dashboard/Synthese";
 import TableFactures, { ConnexionGmail } from "@/components/dashboard/TableFactures";
 import SimulationIR from "@/components/SimulationIR";
 import { agreger } from "@/lib/agregats";
-import { TAUX_IR_FIXE, analyserFactures, computeCalc, idxMois } from "@/lib/finance";
+import { type FactureInfo, type Paiements, TAUX_IR_FIXE, analyserFactures, cleFacture, computeCalc, idxMois } from "@/lib/finance";
 import { REGLAGES_IR_DEFAUT, REGLAGES_IR_KEY, type ReglagesIR, simulerDepuisDashboard } from "@/lib/reglagesIR";
 import { useFacturesShine } from "@/lib/useFacturesShine";
 import { useStoredSet, useStoredValue } from "@/lib/useStored";
@@ -32,6 +32,19 @@ export default function Home() {
   const [modeTaux, setModeTaux] = useStoredValue<"fixe" | "simule">("shine-mode-taux-ir", "simule");
   const [reglagesStockes, setReglages] = useStoredValue<ReglagesIR>(REGLAGES_IR_KEY, REGLAGES_IR_DEFAUT);
   const [faits, basculer] = useStoredSet(DECLARATIONS_KEY, DECLARATIONS_DEFAUT);
+  const [paiements, setPaiements] = useStoredValue<Paiements>("shine-paiements", {});
+  // Date ISO du paiement réel, ou false pour « pas encore payée »
+  const definirPaiement = useCallback(
+    (f: FactureInfo, date: string | false) => setPaiements((prev) => ({ ...prev, [cleFacture(f.facture)]: date })),
+    [setPaiements],
+  );
+  const marquerPayeeAujourdhui = useCallback(
+    (f: FactureInfo) => {
+      const d = new Date();
+      definirPaiement(f, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+    },
+    [definirPaiement],
+  );
 
   const g = useFacturesShine(periode);
   const reglages = useMemo(() => ({ ...REGLAGES_IR_DEFAUT, ...reglagesStockes }), [reglagesStockes]);
@@ -45,7 +58,10 @@ export default function Home() {
   const tauxSimuleActif = modeTaux === "simule" && sim.tauxEquivalent !== null;
   const tauxIR = tauxSimuleActif ? (sim.tauxEquivalent as number) : TAUX_IR_FIXE;
 
-  const infos = useMemo(() => analyserFactures(g.factures, g.montantsPdf, faits), [g.factures, g.montantsPdf, faits]);
+  const infos = useMemo(
+    () => analyserFactures(g.factures, g.montantsPdf, faits, paiements),
+    [g.factures, g.montantsPdf, faits, paiements],
+  );
   const ag = useMemo(() => agreger(infos, annee, tauxIR), [infos, annee, tauxIR]);
   const calc = useMemo(
     () => computeCalc(vue === "encaisse" ? ag.caADate : caProjection, tauxIR),
@@ -87,7 +103,14 @@ export default function Home() {
         {onglet === "apercu" && (
           <>
             {afficherConnexion && <ConnexionGmail />}
-            <AFaire ag={ag} tauxIR={tauxIR} faits={faits} basculer={basculer} onVoirEcheances={() => setOnglet("echeances")} />
+            <AFaire
+              ag={ag}
+              tauxIR={tauxIR}
+              faits={faits}
+              basculer={basculer}
+              onVoirEcheances={() => setOnglet("echeances")}
+              onMarquerPayee={marquerPayeeAujourdhui}
+            />
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
               <NetCascade
                 calc={calc}
@@ -119,6 +142,7 @@ export default function Home() {
                 pdfEnCours={g.pdfEnCours}
                 onRafraichir={g.rafraichir}
                 basculer={basculer}
+                onPaiement={definirPaiement}
                 onVoirTout={() => setOnglet("factures")}
                 tauxIR={tauxIR}
               />
@@ -138,6 +162,7 @@ export default function Home() {
               onPeriode={setPeriode}
               onRafraichir={g.rafraichir}
               basculer={basculer}
+              onPaiement={definirPaiement}
               tauxIR={tauxIR}
             />
           )

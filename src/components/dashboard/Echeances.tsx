@@ -4,7 +4,6 @@ import { Card, Titre } from "@/components/ui";
 import {
   CFP_RATE,
   type FactureInfo,
-  MOIS_NOMS_LONG,
   TVA_RATE,
   URSSAF_RATE,
   cleDeclaration,
@@ -52,7 +51,7 @@ export default function Echeances({
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-[0.04em] text-faint">
                   <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">À déclarer en</th>
-                  <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">Encaissement</th>
+                  <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">Paiement</th>
                   <th scope="col" className="border-b border-line px-3 py-2.5 text-right font-semibold">CA HT</th>
                   <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">URSSAF + CFP</th>
                   <th scope="col" className="border-b border-line px-3 py-2.5 font-semibold">TVA</th>
@@ -71,23 +70,25 @@ export default function Echeances({
                       <td className="border-b border-[#1b1f28] p-3">
                         <div className="font-semibold">{libelleMois(f.declaration)}</div>
                         <div className="text-[11px] text-faint">
-                          {courant ? `ce mois-ci · avant le ${formatDateCourte(echeanceMois(f.declaration))}` : iDecl > iNow ? "à venir" : ""}
+                          {!f.paye
+                            ? `si payée le ${formatDateCourte(f.reglementPrevu)} comme prévu`
+                            : courant ? `ce mois-ci · avant le ${formatDateCourte(echeanceMois(f.declaration))}` : iDecl > iNow ? "à venir" : ""}
                         </div>
                       </td>
                       <td className="border-b border-[#1b1f28] p-3 text-muted">
-                        {MOIS_NOMS_LONG[f.encaissement.mois]} {f.encaissement.annee}
+                        {f.paye && f.datePaiement ? `Reçu le ${formatDateCourte(f.datePaiement)} ${f.datePaiement.getFullYear()}` : <span className={f.statut === "retard" ? "text-[#ffb4aa]" : ""}>{f.statut === "retard" ? "En retard" : "Pas encore payée"}</span>}
                         <div className="text-[11px] text-faint">facture {libelleMois(f.facture).toLowerCase()}</div>
                       </td>
                       <td className="border-b border-[#1b1f28] p-3 text-right font-semibold">{ht !== null ? formatEur(ht) : "—"}</td>
                       <td className="border-b border-[#1b1f28] p-3">
                         <label className="flex cursor-pointer items-center gap-2">
-                          <input type="checkbox" checked={faits.has(cleU)} onChange={() => basculer(cleU)} className="h-4 w-4 accent-[#3dd68c]" />
+                          <input type="checkbox" checked={faits.has(cleU)} disabled={!f.paye} onChange={() => basculer(cleU)} className="h-4 w-4 accent-[#3dd68c] disabled:opacity-30" />
                           <span className={faits.has(cleU) ? "text-faint line-through" : ""}>{ht !== null ? formatEur(ht * (URSSAF_RATE + CFP_RATE)) : "—"}</span>
                         </label>
                       </td>
                       <td className="border-b border-[#1b1f28] p-3">
                         <label className="flex cursor-pointer items-center gap-2">
-                          <input type="checkbox" checked={faits.has(cleT)} onChange={() => basculer(cleT)} className="h-4 w-4 accent-[#3dd68c]" />
+                          <input type="checkbox" checked={faits.has(cleT)} disabled={!f.paye} onChange={() => basculer(cleT)} className="h-4 w-4 accent-[#3dd68c] disabled:opacity-30" />
                           <span className={faits.has(cleT) ? "text-faint line-through" : ""}>{ttc !== null ? formatEur(ttc * (TVA_RATE / (1 + TVA_RATE))) : "—"}</span>
                         </label>
                       </td>
