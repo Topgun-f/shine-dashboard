@@ -154,7 +154,6 @@ export default function Home() {
             annee={annee}
             modeTaux={modeTaux}
             onModeTaux={setModeTaux}
-            encaisseesAnnee={ag.encaisseesAnnee}
             toutesAnnee={toutesAnnee}
             faits={faits}
             basculer={basculer}
